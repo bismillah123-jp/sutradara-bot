@@ -1,4 +1,4 @@
-"""Riset produk viral - TinyFish Search (data web asli) + sintesis LLM bima.
+"""Riset produk viral — TinyFish Search (data web asli) + sintesis LLM bima.
 Fallback: LLM murni kalau TinyFish gagal / tidak ada key."""
 import json
 import os
@@ -19,8 +19,7 @@ def _tinyfish_key() -> str:
         return k
     for p in KEY_FILES:
         try:
-            with open(p) as fh:
-                d = json.load(fh)
+            d = json.load(open(p))
             for f in ("api_key", "apiKey"):
                 if d.get(f):
                     return d[f]
@@ -31,11 +30,7 @@ def _tinyfish_key() -> str:
 
 def _search(query: str, limit: int = 8,
             recency_minutes: int = 43200) -> list[dict]:
-    """recency_minutes=43200 -> batasi hasil 30 hari terakhir (hasil paling baru)."""
-    try:
-        limit = int(limit)
-    except (TypeError, ValueError):
-        limit = 8
+    """recency_minutes=43200 → batasi hasil 30 hari terakhir (hasil 'paling baru')."""
     key = _tinyfish_key()
     if not key:
         return []
@@ -78,11 +73,11 @@ def _kumpulkan_data(kategori: str) -> list[dict]:
 
 SYSTEM_RISET = """Kamu adalah analis tren e-commerce & TikTok Shop Indonesia.
 
-Tugas: pilih produk yang PALING LARIS, paling diminati, dan berpotensi viral/FYP untuk video affiliate, DARI DATA HASIL PENCARIAN WEB yang diberikan user. Produk yang kamu pilih HARUS benar-benar muncul di data pencarian - JANGAN mengarang produk yang tidak ada di data. Kalau data kurang spesifik, pilih yang paling mendekati & masuk akal dari data yang ada.
+Tugas: pilih produk yang PALING LARIS, paling diminati, dan berpotensi viral/FYP untuk video affiliate, DARI DATA HASIL PENCARIAN WEB yang diberikan user. Produk yang kamu pilih HARUS benar-benar muncul di data pencarian — JANGAN mengarang produk yang tidak ada di data. Kalau data kurang spesifik, pilih yang paling mendekati & masuk akal dari data yang ada.
 
 KRITERIA:
 - Produk fisik yang gampang didemokan di video pendek (visual, ada efek "wow")
-- Harga terjangkau (di bawah Rp 300rb) - gampang checkout impulsif
+- Harga terjangkau (di bawah Rp 300rb) — gampang checkout impulsif
 - Lagi naik daun / banyak dicari di TikTok & Shopee Indonesia
 - Bukan produk terlarang, bukan suplemen/obat klaim medis, bukan barang KW
 
@@ -92,7 +87,7 @@ OUTPUT JSON SAJA:
    "kategori": "kategori singkat",
    "alasan": "kenapa lagi laris & berpotensi viral (1-2 kalimat, sebut hook visualnya)",
    "harga_kisaran": "Rp xxrb - Rp xxrb",
-   "deskripsi": "deskripsi produk 2-3 kalimat: bentuk, bahan, fungsi, keunggulan - cukup detail untuk prompt gambar AI"}
+   "deskripsi": "deskripsi produk 2-3 kalimat: bentuk, bahan, fungsi, keunggulan — cukup detail untuk prompt gambar AI"}
 ]}"""
 
 SYSTEM_RISET_LLM = """Kamu adalah analis tren e-commerce & TikTok Shop Indonesia.
@@ -101,7 +96,7 @@ Tugas: riset produk yang PALING LARIS, paling diminati, dan berpotensi viral/FYP
 
 KRITERIA:
 - Produk fisik yang gampang didemokan di video pendek (visual, ada efek "wow")
-- Harga terjangkau (di bawah Rp 300rb) - gampang checkout impulsif
+- Harga terjangkau (di bawah Rp 300rb) — gampang checkout impulsif
 - Lagi naik daun / banyak dicari di TikTok & Shopee Indonesia
 - Bukan produk terlarang, bukan suplemen/obat klaim medis, bukan barang KW
 
@@ -111,7 +106,7 @@ OUTPUT JSON SAJA:
    "kategori": "kategori singkat",
    "alasan": "kenapa lagi laris & berpotensi viral (1-2 kalimat, sebut hook visualnya)",
    "harga_kisaran": "Rp xxrb - Rp xxrb",
-   "deskripsi": "deskripsi produk 2-3 kalimat: bentuk, bahan, fungsi, keunggulan - cukup detail untuk prompt gambar AI"}
+   "deskripsi": "deskripsi produk 2-3 kalimat: bentuk, bahan, fungsi, keunggulan — cukup detail untuk prompt gambar AI"}
 ]}"""
 
 
@@ -139,10 +134,11 @@ async def research_products(kategori: str = "") -> list[dict]:
                 f"(diurutkan paling baru dulu):\n{blok}")
         system = SYSTEM_RISET
     else:
+        # fallback: LLM murni (perilaku lama)
         user = f"{fokus}\nBerikan TEPAT 5 kandidat produk."
         system = SYSTEM_RISET_LLM
     last = None
-    for _ in range(3):
+    for _ in range(3):  # jawaban LLM kadang bukan JSON valid — coba lagi
         try:
             return _parse_kandidat(_call_omni(system, user))
         except Exception as e:

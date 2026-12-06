@@ -11,7 +11,7 @@ DATA_DIR = Path(os.environ.get("SUTRADARA_WORKDIR",
                                "/home/ihsan/sutradara-bot/work")).parent
 USERS_FILE = DATA_DIR / "users.json"
 
-FOOTER = "\n\nMade with \u2764\ufe0f by Sir Ihsan"
+FOOTER = "\n\nMade with ❤️ by Sir Ihsan"
 
 
 def ft(t: str | None) -> str:
@@ -84,7 +84,7 @@ def cek_ban(uid):
 
 
 def ban_user(uid, durasi_detik=None, reason=""):
-    """durasi_detik=None \u2192 ban permanen."""
+    """durasi_detik=None → ban permanen."""
     d = users_db.get(str(uid))
     if not isinstance(d, dict):
         d = {"username": "", "nama": "", "link": ""}
@@ -120,13 +120,14 @@ def boleh_produksi(uid):
         d["prod_hari_ini"] = 0
         _save()
     if d.get("prod_hari_ini", 0) >= PROD_LIMIT_HARIAN:
-        return False, (f"\u23f3 Jatah produksi harian kamu habis "
-                       f"({PROD_LIMIT_HARIAN}x/hari). Besok lagi ya \U0001F64F")
+        return False, (f"⏳ Jatah produksi harian kamu habis "
+                       f"({PROD_LIMIT_HARIAN}x/hari). Besok lagi ya 🙏")
     sisa = PROD_JEDA_DETIK - (time.time() - d.get("prod_terakhir", 0))
     if sisa > 0:
-        return False, (f"\u23f3 Kasih jeda {int(sisa)} detik dulu "
+        return False, (f"⏳ Kasih jeda {int(sisa)} detik dulu "
                        "sebelum produksi berikutnya ya.")
     return True, ""
+
 
 def catat_produksi(uid) -> None:
     d = users_db.get(str(uid))
