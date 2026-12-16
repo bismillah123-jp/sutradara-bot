@@ -72,8 +72,15 @@ class FlowClient:
     @staticmethod
     def _extract_image(res: dict) -> bytes:
         parts = res["candidates"][0]["content"]["parts"]
-        img = next(p for p in parts if p.get("inlineData") or p.get("inline_data"))
-        return base64.b64decode((img.get("inlineData") or img.get("inline_data"))["data"])
+        img = next((p for p in parts if p.get("inlineData") or p.get("inline_data")), None)
+        if img:
+            return base64.b64decode((img.get("inlineData") or img.get("inline_data"))["data"])
+        f = next((p for p in parts if (p.get("fileData") or {}).get("fileUri") or (p.get("file_data") or {}).get("file_uri")), None)
+        if f:
+            uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
+            with urllib.request.urlopen(uri, timeout=180) as r:
+                return r.read()
+        raise RuntimeError("Respons gambar kosong: " + str(res)[:300])
 
     async def generate_image(self, prompt: str, aspect: str = "9:16",
                              ref_paths: list[str] | None = None) -> bytes:
