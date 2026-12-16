@@ -1,11 +1,9 @@
 """Motion Control + Ganti Baju — prompt lock anti-anomali (Omni 1.2).
 
-Riset 16 Des 2026: flow2api API menolak inlineData video/mp4, jadi motion
-transfer dilakukan lewat 3 keyframe video referensi (awal-tengah-akhir):
-tiap keyframe di-edit ganti orangnya dengan karakter referensi (pose,
-background, kamera dipertahankan), lalu 3 frame hasil edit jadi referensi
-video Omni 1.2 yang menginterpolasi gerakannya. Konsistensi dijaga oleh
-identity lock di tiap langkah + satu gerakan kontinu tanpa cut.
+Update 16 Des 2026 malam: motion control ASLI via Omni 1.2 video edit
+(jIps6) — video referensi di-upload utuh ke Flow (Scotty), orangnya
+diganti karakter dari foto, gerakan awal-akhir dipertahankan penuh.
+Bukan keyframe lagi.
 """
 import re
 import subprocess
@@ -27,16 +25,16 @@ MOTION_FRAME_PROMPT = (
     "natural proportions. " + IDENTITY_LOCK)
 
 MOTION_VIDEO_PROMPT = (
-    "Animate these three reference frames in order as one continuous "
-    "silent video with no cuts: start exactly at frame 1, move smoothly "
-    "through the pose in frame 2, and end at the pose in frame 3. "
-    "Preserve the original motion, timing, body gestures, facial "
-    "expressions, camera movement, framing, background, environment and "
-    "lighting. The same single character performs the movement naturally "
-    "and physically correctly. Do not add new actions, dialogue, objects, "
-    "people or text. No morphing, no face change, no outfit change, no "
-    "extra limbs, no jump cuts. Output a silent video with no audio. "
-    + IDENTITY_LOCK)
+    "Replace only the original person in the reference video with the "
+    "character shown in the provided image. Preserve the original video's "
+    "motion, timing, body gestures, facial expressions, camera movement, "
+    "framing, background, environment, and lighting from start to finish. "
+    "Keep all other visual elements unchanged. The new character must "
+    "follow the original person's movements as closely as possible, "
+    "naturally and physically correctly. Do not add new actions, "
+    "dialogue, objects, people or text. No morphing, no face change, no "
+    "outfit change, no extra limbs, no jump cuts. Output a silent video "
+    "with no audio. " + IDENTITY_LOCK)
 
 # Prompt ajaib ganti baju (dari San, via Threads 16 Des 2026) + lock teknis.
 OUTFIT_PROMPT = (

@@ -149,3 +149,34 @@ class FlowClient:
             raise RuntimeError("Respons video kosong: " + str(res)[:300])
         uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
         return _download(uri)
+
+    async def generate_motion(self, prompt: str, video_path: str,
+                              char_path: str, seconds: int = 6,
+                              aspect: str = "9:16") -> bytes:
+        """Motion control asli: video referensi utuh + foto karakter ->
+        Omni 1.2 video edit di flow2api (gerakan sama awal-akhir)."""
+        ratio = "portrait" if aspect == "9:16" else "landscape"
+        slot = max(3, min(15, int(seconds) or 6))
+        model = f"omni-1.2-flash-{slot}s-{ratio}"
+        with open(video_path, "rb") as f:
+            video_b64 = base64.b64encode(f.read()).decode()
+        with open(char_path, "rb") as f:
+            char_b64 = base64.b64encode(f.read()).decode()
+        parts = [
+            {"text": prompt},
+            {"inlineData": {"mimeType": "video/mp4", "data": video_b64}},
+            {"inlineData": {"mimeType": _mime(char_path), "data": char_b64}},
+        ]
+        res = await asyncio.wait_for(
+            asyncio.to_thread(self._post,
+                f"/v1beta/models/{model}:generateContent",
+                {"contents": [{"parts": parts}]}, 900),
+            timeout=900)
+        cparts = res["candidates"][0]["content"]["parts"]
+        f = next((p for p in cparts
+                  if (p.get("fileData") or {}).get("fileUri")
+                  or (p.get("file_data") or {}).get("file_uri")), None)
+        if not f:
+            raise RuntimeError("Respons motion kosong: " + str(res)[:300])
+        uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
+        return _download(uri)

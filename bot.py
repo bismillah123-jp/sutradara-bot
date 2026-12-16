@@ -832,15 +832,16 @@ async def motion_video_diterima(update: Update, context: ContextTypes.DEFAULT_TY
     await f.download_to_drive(str(vpath))
     try:
         dur = await asyncio.to_thread(video_duration, str(vpath))
-        frames = await asyncio.to_thread(extract_keyframes, str(vpath), workdir)
-    except Exception as e:
-        log.exception("motion extract gagal")
+    except Exception:
+        dur = 0
+    if dur and dur > 15:
         await say(context, chat_id, s,
-                  f"😅 Video referensinya gagal dibaca: {e}\nCoba kirim video lain ya.",
+                  "😅 Video referensinya kepanjangan beb, maksimal 15 detik ya. "
+                  "Potong dulu terus kirim lagi.",
                   fresh=True, reply_markup=kb_back_only())
         return MOTION_VIDEO
-    s["motion_frames"] = frames
-    s["motion_durasi"] = max(4, min(10, round(dur) or 6))
+    s["motion_video"] = str(vpath)
+    s["motion_durasi"] = max(3, min(15, round(dur) or 6))
     await say(context, chat_id, s,
               "✅ Video referensi diterima! Sekarang kirim *foto karakternya* "
               "(wajah jelas, idealnya character sheet / full body biar "
@@ -860,23 +861,11 @@ async def motion_foto_diterima(update: Update, context: ContextTypes.DEFAULT_TYP
     async with job_lock:
         try:
             await say(context, chat_id, s,
-                      "🎭 Lagi mindahin karakter ke gerakan "
-                      "(3 frame sekaligus, pose & background dikunci)...",
+                      "🎭 Lagi transfer gerakan (video utuh di-edit Omni 1.2, "
+                      "gerakan awal-akhir sama persis, ~1-2 menit)...",
                       fresh=True)
-            async def _edit_frame(i, frame):
-                img = await flow.generate_image(
-                    MOTION_FRAME_PROMPT, aspect="9:16",
-                    ref_paths=[frame, str(char)])
-                out = workdir / f"motion_edited_{i}.jpg"
-                out.write_bytes(img)
-                return str(out)
-            edited = list(await asyncio.gather(*[
-                _edit_frame(i, f) for i, f in enumerate(s["motion_frames"])]))
-            await say(context, chat_id, s,
-                      "🚀 Frame beres, lagi render videonya (Omni 1.2, "
-                      "satu gerakan kontinu tanpa cut)...")
-            mp4 = await flow.generate_video(
-                MOTION_VIDEO_PROMPT, edited,
+            mp4 = await flow.generate_motion(
+                MOTION_VIDEO_PROMPT, s["motion_video"], str(char),
                 seconds=s.get("motion_durasi", 6), aspect="9:16")
             out = workdir / "motion_final.mp4"
             out.write_bytes(mp4)
