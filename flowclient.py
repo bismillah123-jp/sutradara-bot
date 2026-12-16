@@ -48,15 +48,32 @@ def _mime(path: str) -> str:
 
 
 def _download(uri: str, timeout: int = 360) -> bytes:
-    last = None
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(uri, timeout=timeout) as r:
-                return r.read()
-        except Exception as e:
-            last = e
+    # curl -C - resume: unduhan lewat tunnel/CF kadang putus di tengah dan
+    # urllib gagal resume (Range diabaikan cache) — curl terbukti beres.
+    import os
+    import subprocess
+    import tempfile
+    fd, path = tempfile.mkstemp(suffix=".bin")
+    os.close(fd)
+    try:
+        last = None
+        for attempt in range(8):
+            r = subprocess.run(
+                ["curl", "-sL", "-C", "-", "--max-time", str(timeout),
+                 "-o", path, uri],
+                capture_output=True)
+            if r.returncode == 0 and os.path.getsize(path) > 0:
+                with open(path, "rb") as f:
+                    return f.read()
+            last = RuntimeError(
+                f"curl gagal ({r.returncode}): {r.stderr.decode('utf-8','ignore')[:200]}")
             time.sleep(3)
-    raise last
+        raise last
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 class FlowClient:
@@ -91,6 +108,46 @@ class FlowClient:
                 detail = ""
             msg = f"Upstream {e.code}" + (f": {detail}" if detail else "")
             raise RuntimeError(msg) from e
+
+    def _post_stream(self, path: str, body: dict, timeout: int = 900) -> dict:
+        """POST streamGenerateContent (SSE). Koneksi tetap hidup selama
+        generate jalan (chunk progres), jadi tidak kena timeout Cloudflare
+        524 seperti generateContent biasa di proses >100 detik.
+        Return payload terakhir yang punya candidates."""
+        req = urllib.request.Request(
+            f"{self.base}{path}", data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {self.key}",
+                     "Accept": "text/event-stream"})
+        last = None
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                for raw in r:
+                    line = raw.decode("utf-8", "ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if not data or data == "[DONE]":
+                        continue
+                    try:
+                        payload = json.loads(data)
+                    except Exception:
+                        continue
+                    if isinstance(payload, dict) and payload.get("error"):
+                        err = payload["error"]
+                        msg = err.get("message") if isinstance(err, dict) else str(err)
+                        raise RuntimeError(f"Upstream: {msg}")
+                    if isinstance(payload, dict) and payload.get("candidates"):
+                        last = payload
+        except urllib.error.HTTPError as e:
+            try:
+                detail = _upstream_detail(e.read())
+            except Exception:
+                detail = ""
+            raise RuntimeError(f"Upstream {e.code}" + (f": {detail}" if detail else "")) from e
+        if last is None:
+            raise RuntimeError("Respons stream kosong")
+        return last
 
     @staticmethod
     def _extract_image(res: dict) -> bytes:
@@ -137,8 +194,8 @@ class FlowClient:
                     "mimeType": _mime(fp),
                     "data": base64.b64encode(f.read()).decode()}})
         res = await asyncio.wait_for(
-            asyncio.to_thread(self._post,
-                f"/v1beta/models/{model}:generateContent",
+            asyncio.to_thread(self._post_stream,
+                f"/v1beta/models/{model}:streamGenerateContent",
                 {"contents": [{"parts": parts}]}, 900),
             timeout=900)
         cparts = res["candidates"][0]["content"]["parts"]
@@ -168,8 +225,8 @@ class FlowClient:
             {"inlineData": {"mimeType": _mime(char_path), "data": char_b64}},
         ]
         res = await asyncio.wait_for(
-            asyncio.to_thread(self._post,
-                f"/v1beta/models/{model}:generateContent",
+            asyncio.to_thread(self._post_stream,
+                f"/v1beta/models/{model}:streamGenerateContent",
                 {"contents": [{"parts": parts}]}, 900),
             timeout=900)
         cparts = res["candidates"][0]["content"]["parts"]
