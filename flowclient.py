@@ -118,7 +118,7 @@ class FlowClient:
             asyncio.to_thread(self._post,
                 f"/v1beta/models/{model}:generateContent",
                 {"contents": [{"parts": parts}]}, 300),
-            timeout=420)
+            timeout=900)
         cparts = res["candidates"][0]["content"]["parts"]
         f = next((p for p in cparts
                  if (p.get("fileData") or {}).get("fileUri")
