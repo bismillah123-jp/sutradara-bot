@@ -106,8 +106,8 @@ class FlowClient:
         """Generate video dari frame storyboard (frame pertama = frame awal,
         sisanya referensi urutan adegan). Audio native dari Flow."""
         ratio = "portrait" if aspect == "9:16" else "landscape"
-        slot = next((s for s in (4, 6, 8, 10) if s >= max(1, seconds)), 10)
-        model = f"omni-1.1-flash-{slot}s-{ratio}"
+        slot = next((s for s in (4, 6, 8) if s >= max(1, seconds)), 8)
+        model = f"veo-3.1-fast-i2v-{slot}s-{ratio}"
         parts: list[dict] = [{"text": prompt}]
         for fp in frame_paths[:3]:
             with open(fp, "rb") as f:
@@ -120,9 +120,11 @@ class FlowClient:
                 {"contents": [{"parts": parts}]}, 300),
             timeout=420)
         cparts = res["candidates"][0]["content"]["parts"]
-        f = next(p for p in cparts
+        f = next((p for p in cparts
                  if (p.get("fileData") or {}).get("fileUri")
-                 or (p.get("file_data") or {}).get("file_uri"))
+                 or (p.get("file_data") or {}).get("file_uri")), None)
+        if not f:
+            raise RuntimeError("Respons video kosong: " + str(res)[:300])
         uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
         with urllib.request.urlopen(uri, timeout=180) as r:
             return r.read()
