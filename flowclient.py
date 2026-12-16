@@ -224,11 +224,21 @@ class FlowClient:
             {"inlineData": {"mimeType": "video/mp4", "data": video_b64}},
             {"inlineData": {"mimeType": _mime(char_path), "data": char_b64}},
         ]
-        res = await asyncio.wait_for(
-            asyncio.to_thread(self._post_stream,
-                f"/v1beta/models/{model}:streamGenerateContent",
-                {"contents": [{"parts": parts}]}, 900),
-            timeout=900)
+        # RPC edit kadang ditolak sesaat (code=[3]) — retry otomatis 3x
+        last = None
+        for attempt in range(3):
+            try:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(self._post_stream,
+                        f"/v1beta/models/{model}:streamGenerateContent",
+                        {"contents": [{"parts": parts}]}, 900),
+                    timeout=900)
+                break
+            except RuntimeError as e:
+                last = e
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(10)
         cparts = res["candidates"][0]["content"]["parts"]
         f = next((p for p in cparts
                   if (p.get("fileData") or {}).get("fileUri")
