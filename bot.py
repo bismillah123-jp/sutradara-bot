@@ -24,6 +24,8 @@ from storyboard import (
     ANOMALY_LOCK, CONSISTENCY_LOCK,
 )
 from flowclient import FlowClient
+from motion import (MOTION_FRAME_PROMPT, MOTION_VIDEO_PROMPT,
+                    OUTFIT_PROMPT, extract_keyframes, video_duration)
 from sheet import compose_sheet
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
@@ -38,6 +40,7 @@ ALLOWED_USERS = {u.strip() for u in os.environ.get("SUTRADARA_ALLOWED", "").spli
 (MENU, RISET_KAT, PILIH_PRODUK, MANUAL_NAMA, MANUAL_DESK,
  OPSI_STYLE, OPSI_AUDIO, OPSI_FRAME, OPSI_DURASI, FOTO) = range(10)
 (APPEAL_TULIS, BC_TULIS, BC_KONFIRM) = range(10, 13)
+(MOTION_VIDEO, MOTION_FOTO, OUTFIT_MODEL, OUTFIT_PRODUK) = range(13, 17)
 
 job_lock = asyncio.Lock()
 sessions: dict[int, dict] = {}
@@ -159,6 +162,8 @@ def kb_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🔥 Riset Otomatis (Produk Viral)", callback_data="menu:riset")],
         [InlineKeyboardButton("✍️ Manual (Produk Sendiri)", callback_data="menu:manual")],
+        [InlineKeyboardButton("🎭 Motion Control (Transfer Gerakan)", callback_data="menu:motion")],
+        [InlineKeyboardButton("👗 Ganti Baju AI (Prompt Ajaib)", callback_data="menu:outfit")],
     ])
 
 
@@ -231,6 +236,20 @@ async def menu_picked(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "(misal: *dapur*, *skincare*, *gadget*) atau ketik *bebas* biar gw yang mikir:"),
             parse_mode="Markdown", reply_markup=kb_back_only())
         return RISET_KAT
+    if q.data == "menu:motion":
+        await q.edit_message_text(
+            ft("🎭 *Motion Control*\n\nKirim *video referensi* gerakannya "
+               "(ideal 5–8 detik, gerakan sederhana, satu orang, badan "
+               "kelihatan jelas). Nanti orangnya gw ganti pakai karakter "
+               "dari foto lo, gerakannya tetap sama persis 👇"),
+            parse_mode="Markdown", reply_markup=kb_back_only())
+        return MOTION_VIDEO
+    if q.data == "menu:outfit":
+        await q.edit_message_text(
+            ft("👗 *Ganti Baju AI*\n\nKirim dulu *foto modelnya* "
+               "(wajah & pose yang mau dipertahankan) 👇"),
+            parse_mode="Markdown", reply_markup=kb_back_only())
+        return OUTFIT_MODEL
     await q.edit_message_text(
         ft("✍️ *Mode Manual*\n\nSiap! Kirim *nama produk* yang mau lo buat videonya:"),
         parse_mode="Markdown", reply_markup=kb_back_only())
@@ -796,6 +815,134 @@ async def gas_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await say(context, chat_id, s, f"😅 Waduh, videonya gagal dibikin: {e}\nCoba /start lagi ya.")
 
 
+# ============================ MOTION CONTROL ============================
+async def motion_video_diterima(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = sessions[update.effective_user.id]
+    chat_id = update.effective_chat.id
+    msg = update.message
+    media = msg.video or msg.document
+    if not media:
+        await say(context, chat_id, s, "Kirim videonya ya beb 🎬", fresh=True)
+        return MOTION_VIDEO
+    if not await _boleh_masuk_produksi(update, context, s, chat_id):
+        return ConversationHandler.END
+    workdir = _siapkan_workdir(s)
+    f = await media.get_file()
+    vpath = workdir / "motion_ref.mp4"
+    await f.download_to_drive(str(vpath))
+    try:
+        dur = await asyncio.to_thread(video_duration, str(vpath))
+        frames = await asyncio.to_thread(extract_keyframes, str(vpath), workdir)
+    except Exception as e:
+        log.exception("motion extract gagal")
+        await say(context, chat_id, s,
+                  f"😅 Video referensinya gagal dibaca: {e}\nCoba kirim video lain ya.",
+                  fresh=True, reply_markup=kb_back_only())
+        return MOTION_VIDEO
+    s["motion_frames"] = frames
+    s["motion_durasi"] = max(4, min(10, round(dur) or 6))
+    await say(context, chat_id, s,
+              "✅ Video referensi diterima! Sekarang kirim *foto karakternya* "
+              "(wajah jelas, idealnya character sheet / full body biar "
+              "konsisten dan nggak jadi orang lain) 👇",
+              fresh=True, parse_mode="Markdown", reply_markup=kb_back_only())
+    return MOTION_FOTO
+
+
+async def motion_foto_diterima(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = sessions[update.effective_user.id]
+    chat_id = update.effective_chat.id
+    workdir = Path(s["workdir"])
+    f = await update.message.photo[-1].get_file()
+    char = workdir / "motion_char.jpg"
+    await f.download_to_drive(str(char))
+    flow = FlowClient(FLOW_BASE, FLOW_KEY)
+    async with job_lock:
+        try:
+            await say(context, chat_id, s,
+                      "🎭 Lagi mindahin karakter ke gerakan "
+                      "(3 frame sekaligus, pose & background dikunci)...",
+                      fresh=True)
+            async def _edit_frame(i, frame):
+                img = await flow.generate_image(
+                    MOTION_FRAME_PROMPT, aspect="9:16",
+                    ref_paths=[frame, str(char)])
+                out = workdir / f"motion_edited_{i}.jpg"
+                out.write_bytes(img)
+                return str(out)
+            edited = list(await asyncio.gather(*[
+                _edit_frame(i, f) for i, f in enumerate(s["motion_frames"])]))
+            await say(context, chat_id, s,
+                      "🚀 Frame beres, lagi render videonya (Omni 1.2, "
+                      "satu gerakan kontinu tanpa cut)...")
+            mp4 = await flow.generate_video(
+                MOTION_VIDEO_PROMPT, edited,
+                seconds=s.get("motion_durasi", 6), aspect="9:16")
+            out = workdir / "motion_final.mp4"
+            out.write_bytes(mp4)
+            await say(context, chat_id, s, "🎉 Motion control-nya jadi! Nih:")
+            await context.bot.send_video(
+                chat_id, video=open(out, "rb"),
+                caption=ft("🎭 Motion Control — gerakan sama, karakter dari foto lo"))
+            await say(context, chat_id, s,
+                      "✅ Beres! Mau bikin lagi? /start aja 🚀")
+        except Exception as e:
+            log.exception("motion control gagal")
+            await say(context, chat_id, s,
+                      f"😅 Waduh, motion control-nya gagal: {e}\nCoba /start lagi ya.")
+    return ConversationHandler.END
+
+
+# ============================ GANTI BAJU ============================
+async def outfit_model_diterima(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = sessions[update.effective_user.id]
+    chat_id = update.effective_chat.id
+    if not await _boleh_masuk_produksi(update, context, s, chat_id):
+        return ConversationHandler.END
+    workdir = _siapkan_workdir(s)
+    f = await update.message.photo[-1].get_file()
+    model = workdir / "outfit_model.jpg"
+    await f.download_to_drive(str(model))
+    s["outfit_model"] = str(model)
+    await say(context, chat_id, s,
+              "✅ Foto model diterima! Sekarang kirim *foto baju/produknya* "
+              "(yang mau dipakaikan ke model) 👇",
+              fresh=True, parse_mode="Markdown", reply_markup=kb_back_only())
+    return OUTFIT_PRODUK
+
+
+async def outfit_produk_diterima(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = sessions[update.effective_user.id]
+    chat_id = update.effective_chat.id
+    workdir = Path(s["workdir"])
+    f = await update.message.photo[-1].get_file()
+    produk = workdir / "outfit_produk.jpg"
+    await f.download_to_drive(str(produk))
+    flow = FlowClient(FLOW_BASE, FLOW_KEY)
+    async with job_lock:
+        try:
+            await say(context, chat_id, s,
+                      "👗 Lagi ganti bajunya pakai prompt ajaib "
+                      "(wajah, pose & background dikunci)...", fresh=True)
+            img = await flow.generate_image(
+                OUTFIT_PROMPT, aspect="9:16",
+                ref_paths=[s["outfit_model"], str(produk)])
+            out = workdir / "outfit_final.jpg"
+            out.write_bytes(img)
+            await say(context, chat_id, s, "🎉 Jadi! Nih hasilnya:")
+            await context.bot.send_photo(
+                chat_id, photo=open(out, "rb"),
+                caption=ft("👗 Ganti Baju AI — wajah & pose tetap, outfit dari produk"))
+            await say(context, chat_id, s,
+                      "✅ Beres! Mau bikin lagi? /start aja 🚀")
+        except Exception as e:
+            log.exception("ganti baju gagal")
+            await say(context, chat_id, s,
+                      f"😅 Waduh, ganti bajunya gagal: {e}\nCoba /start lagi ya.")
+    return ConversationHandler.END
+
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(ft("Oke, dibatalkan. /start lagi kalau mau mulai dari awal ya 👋"))
     return ConversationHandler.END
@@ -1252,8 +1399,22 @@ def main():
                                       pattern=r"^webcat:(cancel|back)$"),
                 CallbackQueryHandler(back_dari_foto, pattern=r"^nav:back$"),
             ],
+            MOTION_VIDEO: [
+                MessageHandler(filters.VIDEO | filters.Document.VIDEO,
+                               motion_video_diterima),
+                CallbackQueryHandler(back_to_menu, pattern=r"^nav:back$")],
+            MOTION_FOTO: [
+                MessageHandler(filters.PHOTO, motion_foto_diterima),
+                CallbackQueryHandler(back_to_menu, pattern=r"^nav:back$")],
+            OUTFIT_MODEL: [
+                MessageHandler(filters.PHOTO, outfit_model_diterima),
+                CallbackQueryHandler(back_to_menu, pattern=r"^nav:back$")],
+            OUTFIT_PRODUK: [
+                MessageHandler(filters.PHOTO, outfit_produk_diterima),
+                CallbackQueryHandler(back_to_menu, pattern=r"^nav:back$")],
         },
-        fallbacks=[CommandHandler("cancel", cancel)],
+        fallbacks=[CommandHandler("cancel", cancel),
+                   CommandHandler("start", start)],
     )
     appeal_conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(appeal_mulai,

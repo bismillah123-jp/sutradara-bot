@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import urllib.error
+import time
 import urllib.request
 
 
@@ -46,6 +47,18 @@ def _mime(path: str) -> str:
     return "image/jpeg"
 
 
+def _download(uri: str, timeout: int = 360) -> bytes:
+    last = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(uri, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:
+            last = e
+            time.sleep(3)
+    raise last
+
+
 class FlowClient:
     def __init__(self, base: str, api_key: str):
         self.base = base.rstrip("/")
@@ -56,6 +69,16 @@ class FlowClient:
             f"{self.base}{path}", data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {self.key}"})
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return json.load(r)
+            except Exception as e:
+                # IncompleteRead / koneksi putus di tengah: retry sekali-dua
+                import http.client
+                if isinstance(e, urllib.error.HTTPError) or attempt == 2:
+                    break
+                time.sleep(3)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
@@ -78,8 +101,7 @@ class FlowClient:
         f = next((p for p in parts if (p.get("fileData") or {}).get("fileUri") or (p.get("file_data") or {}).get("file_uri")), None)
         if f:
             uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
-            with urllib.request.urlopen(uri, timeout=180) as r:
-                return r.read()
+            return _download(uri)
         raise RuntimeError("Respons gambar kosong: " + str(res)[:300])
 
     async def generate_image(self, prompt: str, aspect: str = "9:16",
@@ -97,8 +119,8 @@ class FlowClient:
         res = await asyncio.wait_for(
             asyncio.to_thread(self._post,
                 f"/v1beta/models/{model}:generateContent",
-                {"contents": [{"parts": parts}]}, 120),
-            timeout=180)
+                {"contents": [{"parts": parts}]}, 300),
+            timeout=360)
         return self._extract_image(res)
 
     async def generate_video(self, prompt: str, frame_paths: list[str],
@@ -117,7 +139,7 @@ class FlowClient:
         res = await asyncio.wait_for(
             asyncio.to_thread(self._post,
                 f"/v1beta/models/{model}:generateContent",
-                {"contents": [{"parts": parts}]}, 300),
+                {"contents": [{"parts": parts}]}, 900),
             timeout=900)
         cparts = res["candidates"][0]["content"]["parts"]
         f = next((p for p in cparts
@@ -126,5 +148,4 @@ class FlowClient:
         if not f:
             raise RuntimeError("Respons video kosong: " + str(res)[:300])
         uri = (f.get("fileData") or {}).get("fileUri") or f["file_data"]["file_uri"]
-        with urllib.request.urlopen(uri, timeout=180) as r:
-            return r.read()
+        return _download(uri)
