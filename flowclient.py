@@ -106,8 +106,8 @@ class FlowClient:
         """Generate video dari frame storyboard (frame pertama = frame awal,
         sisanya referensi urutan adegan). Audio native dari Flow."""
         ratio = "portrait" if aspect == "9:16" else "landscape"
-        slot = next((s for s in (4, 6, 8) if s >= max(1, seconds)), 8)
-        model = f"veo-3.1-fast-i2v-{slot}s-{ratio}"
+        slot = next((s for s in (4, 6, 8, 10) if s >= max(1, seconds)), 10)
+        model = f"omni-1.2-flash-{slot}s-{ratio}"
         parts: list[dict] = [{"text": prompt}]
         for fp in frame_paths[:3]:
             with open(fp, "rb") as f:
